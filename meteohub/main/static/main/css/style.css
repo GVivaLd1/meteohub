@@ -290,6 +290,56 @@ header h1 {
     color: var(--amber);
 }
 
+.forecast-error-chart {
+    width: 80%;
+    max-width: 1050px;
+}
+
+.forecast-error-chart__controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 16px;
+}
+
+.forecast-error-chart__label {
+    color: var(--navy);
+    font-weight: 600;
+}
+
+.forecast-error-chart__mode {
+    padding: 4px 8px;
+    border: 1px solid #8596a6;
+    border-radius: var(--main-radius);
+    background: #fff;
+    color: var(--navy);
+    font: inherit;
+    font-size: 14px;
+}
+
+.forecast-error-chart__mode:focus-visible {
+    outline: 2px solid var(--navy);
+    outline-offset: 2px;
+}
+
+.forecast-error-chart__mode:disabled {
+    background: var(--sky-soft);
+}
+
+.forecast-error-chart__status {
+    margin: 0;
+}
+
+.forecast-error-chart__status:not(.forecast-error-chart__status--render-error) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
 /* ===== About subsections: two distinct facets, not identical twins ===== */
 .about-grid {
     width: 80%;

@@ -14,6 +14,7 @@
     <title>MeteoHub</title>
     {{ days_statistics|json_script:"days-stats" }}
     <script src="{% static 'main/js/script.js' %}" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
 </head>
 <body>
     <aside id="sidebar" class="sidebar">
@@ -132,17 +133,15 @@
                             <button type="button" aria-label="Знайти місто"></button>
                         </div>
 
-                        <div id="history-wrapper">
-                            <div class="history-title">
-                                <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
-                                    <circle cx="12" cy="12" r="10"></circle>
-                                    <polyline points="12 6 12 12 16 14"></polyline>
-                                </svg>
-                                <span>Нещодавні пошуки</span>
-                            </div>
-
-                            <ul class="search-history"></ul>
+                        <div class="history-title">
+                            <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                                <circle cx="12" cy="12" r="10"></circle>
+                                <polyline points="12 6 12 12 16 14"></polyline>
+                            </svg>
+                            <span>Нещодавні пошуки</span>
                         </div>
+
+                        <ul class="search-history"></ul>
                         
                     </div>
 
@@ -158,6 +157,20 @@
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="20" x2="20" y2="20"/><rect x="6" y="12" width="3" height="8"/><rect x="11" y="7" width="3" height="13"/><rect x="16" y="10" width="3" height="10"/></svg>
                 </span>
                 <h2>Статистика</h2>
+            </div>
+
+            <div class="forecast-error-chart">
+                <div class="forecast-error-chart__controls">
+                    <label for="chart-error-mode" class="forecast-error-chart__label">Похибка прогнозу</label>
+                    <select id="chart-error-mode" class="forecast-error-chart__mode"
+                            aria-controls="chart" disabled>
+                        <option value="data">Зведена</option>
+                        <option value="max">Максимум</option>
+                        <option value="min">Мінімум</option>
+                    </select>
+                </div>
+                <p id="chart-status" role="status" class="forecast-error-chart__status">Оберіть місто, щоб переглянути статистику.</p>
+                <div id="chart"></div>
             </div>
         </section>
     </main>

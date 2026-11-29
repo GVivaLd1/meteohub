@@ -1,5 +1,5 @@
 import time
-from datetime import date
+from datetime import date, timedelta
 from django.core.management.base import BaseCommand
 from main.models import City
 from main.models import WeatherReport
@@ -12,7 +12,7 @@ class Command(BaseCommand):
     help = "Запускає процес парсингу погоди з джерел. Оновлює БД додаючи/оновлюючи актуальні прогнози та видаляючи застарілі"
 
     def handle(self, *args, **options):
-        WeatherReport.objects.filter(target_date__lt=date.today()).delete()
+        WeatherReport.objects.filter(target_date__lt=(date.today() - timedelta(days=30))).delete()
         active_cities = City.objects.filter(is_monitored=True)
 
         if not active_cities:

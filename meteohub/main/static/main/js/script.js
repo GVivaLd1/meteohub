@@ -8,7 +8,9 @@ const searchBlock = document.querySelector("#search-block");
 const searchLabel = document.querySelector("label");
 const statsWrapper = document.querySelector("#stats-wrapper");
 const forecastWrapper = document.querySelector("#forecast-wrapper");
-const historyWrapper = document.querySelector("#history-wrapper");
+const chartMode = document.querySelector("#chart-error-mode");
+const chartStatus = document.querySelector("#chart-status");
+const errorFormat = new Intl.NumberFormat("uk-UA", { maximumFractionDigits: 1 });
 
 const rawDaysDATA = document.querySelector("#days-stats").textContent;
 let daysData = JSON.parse(rawDaysDATA);
@@ -19,7 +21,68 @@ const maxHistoryLenth = 5;
 let history = getSearchHistory();
 let currentOpenDate = null;
 
+let chartData = [];
+let chartRequest;
+
 renderHistory();
+
+const chart = new window.ApexCharts(document.querySelector("#chart"), {
+    chart: {
+        type: "line",
+        height: 340,
+        toolbar: { show: false }
+    },
+    series: [],
+    xaxis: {
+        type: "category",
+        title: { text: "Горизонт прогнозу, днів" }
+    },
+    yaxis: {
+        min: 0,
+        title: { text: "Середня абсолютна похибка, °C" }
+    },
+    markers: { size: 4 },
+    noData: { text: chartStatus.textContent },
+    tooltip: {
+        shared: false,
+        intersect: true,
+        y: {
+            formatter(value, { seriesIndex, dataPointIndex, w }) {
+                const point = w.config.series[seriesIndex].data[dataPointIndex];
+                if (!Number.isFinite(value) || !point?.count) return "Немає даних";
+                return `${errorFormat.format(value)} °C · Кількість дат: ${point.count}`;
+            }
+        }
+    }
+});
+let chartRender = chart.render();
+
+chartMode.addEventListener("change", () => renderErrorChart());
+
+function renderErrorChart(message = chartStatus.textContent) {
+    chartStatus.textContent = message;
+    chartMode.disabled = chartData.length === 0;
+    const metric = chartMode.value;
+    const series = chartData.map(source => ({
+        name: source.name,
+        data: source[metric].map((y, index) => ({
+            x: String(index + 1),
+            y,
+            count: source.counts[index]
+        }))
+    }));
+
+    chartRender = chartRender
+        .then(async () => {
+            await chart.updateOptions({ series, noData: { text: message } }, false, false);
+            chartStatus.classList.remove("forecast-error-chart__status--render-error");
+        })
+        .catch(error => {
+            console.error("Помилка побудови графіка", error);
+            chartStatus.textContent = "Не вдалося побудувати графік.";
+            chartStatus.classList.add("forecast-error-chart__status--render-error");
+        });
+}
 
 function getSearchHistory() {
     const history = localStorage.getItem("weather_search_history");
@@ -61,8 +124,7 @@ async function fetchWeatherData(cityName) {
             searchBlock.classList.add("weather-found");
 
             statsWrapper.style.display = "contents";
-            forecastWrapper.style.display = "contents";
-            historyWrapper.style.display = "contents";
+            forecastWrapper.style.display = "contents"; 
 
             searchLabel.textContent = "Пошук міста";
         }
@@ -100,6 +162,35 @@ function renderHistory() {
 
         historyBlock.appendChild(li);
     });
+}
+
+async function fetchChartData(cityName) {
+    chartRequest?.abort();
+    const request = new AbortController();
+    chartRequest = request;
+    chartData = [];
+    renderErrorChart("Завантаження статистики…");
+
+    try {
+        const params = new URLSearchParams({ city: cityName });
+        const response = await fetch(`/api/chart-data/?${params}`, { signal: request.signal });
+
+        if (!response.ok) {
+            throw new Error(`Помилка сервера: ${response.status}`);
+        }
+
+        const data = await response.json();
+        if (request.signal.aborted) return;
+
+        chartData = data;
+        renderErrorChart(data.length ? "" : "Недостатньо даних для цього міста.");
+
+    } catch (error) {
+        if (request.signal.aborted) return;
+        
+        console.error("Помилка завантаження статистики", error);
+        renderErrorChart("Не вдалося завантажити статистику.");
+    }
 }
 
 function renderDaysStats(date) {
@@ -212,6 +303,7 @@ citySearchButton.addEventListener("click", () => {
 
     addToHistory(cityName);
     fetchWeatherData(cityName);
+    fetchChartData(cityName);
 });
 
 cityInput.addEventListener("keydown", (event) => {
@@ -221,6 +313,7 @@ cityInput.addEventListener("keydown", (event) => {
 
         addToHistory(cityName);
         fetchWeatherData(cityName);
+        fetchChartData(cityName);
     }
 });
 
@@ -230,4 +323,5 @@ historyBlock.addEventListener("click", (event) => {
 
     fetchWeatherData(ItemContent);
     addToHistory(ItemContent);
+    fetchChartData(ItemContent);
 });

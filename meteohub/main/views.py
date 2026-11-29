@@ -3,7 +3,8 @@ from datetime import date, timedelta
 from django.shortcuts import render
 from django.template.loader import render_to_string
 from .models import City, WeatherReport
-from django.db.models import Count, Avg
+from django.db.models import Count, Avg, F
+from collections import defaultdict
 
 def index(request):
     # Отримання часу останнього парсингу
@@ -172,3 +173,85 @@ def get_weather_data(request):
     }
 
     return JsonResponse(forecast)
+
+def get_chart_data(request):
+    search_query = request.GET.get("city")
+    if not search_query:
+        return JsonResponse({"error": "Не вказано місто"}, status=400)
+
+    city = City.objects.filter(name__iexact=search_query).first()
+    if not city:
+        return JsonResponse({"error": "Місто не знайдено"}, status=404)
+
+    end_date = date.today()
+    start_date = end_date - timedelta(days=30)
+
+    complete_reports = WeatherReport.objects.filter(
+        city=city,
+        target_date__range=(start_date, end_date),
+        min_temp__isnull=False,
+        max_temp__isnull=False,
+    )
+    facts = {
+        report.target_date: report
+        for report in complete_reports.filter(
+            source="Open-Meteo",
+            forecast_date=F("target_date"),
+        )
+    }
+    if not facts:
+        return JsonResponse([], safe=False)
+
+    forecasts = complete_reports.filter(forecast_date__isnull=False).exclude(
+        source="Open-Meteo"
+    )
+    errors_by_source = defaultdict(lambda: defaultdict(list))
+    for forecast in forecasts:
+
+        fact = facts.get(forecast.target_date)
+        horizon = (forecast.target_date - forecast.forecast_date).days
+        if fact is None or not 1 <= horizon <= 6:
+            continue
+
+        error_max = abs(forecast.max_temp - fact.max_temp)
+        error_min = abs(forecast.min_temp - fact.min_temp)
+        errors_by_source[forecast.source][horizon].append((error_max, error_min))
+
+    chart_data = []
+    for source, horizons in errors_by_source.items():
+
+        overall = []
+        maximum = []
+        minimum = []
+        counts = []
+
+        for day in range(1, 7):
+
+            errors = horizons.get(day, [])
+            count = len(errors)
+            counts.append(count)
+
+            if not count:
+                overall.append(None)
+                maximum.append(None)
+                minimum.append(None)
+                continue
+
+            max_errors, min_errors = zip(*errors)
+            max_total = sum(max_errors)
+            min_total = sum(min_errors)
+
+            overall.append(round((max_total + min_total) / (2 * count), 1))
+            maximum.append(round(max_total / count, 1))
+            minimum.append(round(min_total / count, 1))
+
+        chart_data.append({
+            "name": source,
+            "data": overall,
+            "max": maximum,
+            "min": minimum,
+            "counts": counts,
+        })
+
+    return JsonResponse(chart_data, safe=False)
+
