@@ -13,3 +13,5 @@ python manage.py update_forecast
 call venv\Scripts\deactivate.bat
 
 net stop "postgresql-x64-18"
+
+pause

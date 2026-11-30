@@ -10,7 +10,7 @@ cd meteohub
 
 python manage.py fetch_weather 
 
-call venv\Scripts\deactivate.bat
+call .venv\Scripts\deactivate.bat
 
 net stop "postgresql-x64-18"
 
