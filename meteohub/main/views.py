@@ -174,6 +174,19 @@ def get_weather_data(request):
 
     return JsonResponse(forecast)
 
+def calculate_temperature_errors(errors):
+    max_errors, min_errors = zip(*errors)
+    count = len(max_errors)
+    max_total = sum(max_errors)
+    min_total = sum(min_errors)
+    return {
+        "data": round((max_total + min_total) / (2 * count), 1),
+        "max": round(max_total / count, 1),
+        "min": round(min_total / count, 1),
+        "count": count,
+    }
+
+
 def get_chart_data(request):
     search_query = request.GET.get("city")
     if not search_query:
@@ -205,9 +218,8 @@ def get_chart_data(request):
     forecasts = complete_reports.filter(forecast_date__isnull=False).exclude(
         source="Open-Meteo"
     )
-    errors_by_source = defaultdict(lambda: defaultdict(list))
+    errors_by_horizon = defaultdict(lambda: defaultdict(dict))
     for forecast in forecasts:
-
         fact = facts.get(forecast.target_date)
         horizon = (forecast.target_date - forecast.forecast_date).days
         if fact is None or not 1 <= horizon <= 6:
@@ -215,43 +227,35 @@ def get_chart_data(request):
 
         error_max = abs(forecast.max_temp - fact.max_temp)
         error_min = abs(forecast.min_temp - fact.min_temp)
-        errors_by_source[forecast.source][horizon].append((error_max, error_min))
+        errors_by_horizon[horizon][forecast.source][forecast.target_date] = (
+            error_max,
+            error_min,
+        )
 
-    chart_data = []
-    for source, horizons in errors_by_source.items():
+    series_by_source = defaultdict(lambda: {
+        "data": [None] * 6,
+        "max": [None] * 6,
+        "min": [None] * 6,
+        "counts": [0] * 6,
+        "comparison": [None] * 6,
+    })
+    for horizon, sources in errors_by_horizon.items():
+        index = horizon - 1
+        common_dates = set.intersection(*(set(errors) for errors in sources.values()))
+        for source, errors in sources.items():
+            series = series_by_source[source]
+            metrics = calculate_temperature_errors(errors.values())
+            for metric in ("data", "max", "min"):
+                series[metric][index] = metrics[metric]
+            series["counts"][index] = metrics["count"]
 
-        overall = []
-        maximum = []
-        minimum = []
-        counts = []
+            if len(sources) > 1 and common_dates:
+                series["comparison"][index] = calculate_temperature_errors(
+                    errors[target_date] for target_date in common_dates
+                )
 
-        for day in range(1, 7):
-
-            errors = horizons.get(day, [])
-            count = len(errors)
-            counts.append(count)
-
-            if not count:
-                overall.append(None)
-                maximum.append(None)
-                minimum.append(None)
-                continue
-
-            max_errors, min_errors = zip(*errors)
-            max_total = sum(max_errors)
-            min_total = sum(min_errors)
-
-            overall.append(round((max_total + min_total) / (2 * count), 1))
-            maximum.append(round(max_total / count, 1))
-            minimum.append(round(min_total / count, 1))
-
-        chart_data.append({
-            "name": source,
-            "data": overall,
-            "max": maximum,
-            "min": minimum,
-            "counts": counts,
-        })
-
+    chart_data = [
+        {"name": source, **series}
+        for source, series in series_by_source.items()
+    ]
     return JsonResponse(chart_data, safe=False)
-

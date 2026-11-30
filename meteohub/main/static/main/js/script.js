@@ -10,6 +10,10 @@ const statsWrapper = document.querySelector("#stats-wrapper");
 const forecastWrapper = document.querySelector("#forecast-wrapper");
 const chartMode = document.querySelector("#chart-error-mode");
 const chartStatus = document.querySelector("#chart-status");
+const chartHorizon = document.querySelector("#chart-horizon");
+const chartInsight = document.querySelector("#chart-insight");
+const chartInsightContext = document.querySelector("#chart-insight-context");
+const chartInsightText = document.querySelector("#chart-insight-text");
 const errorFormat = new Intl.NumberFormat("uk-UA", { maximumFractionDigits: 1 });
 
 const rawDaysDATA = document.querySelector("#days-stats").textContent;
@@ -22,6 +26,7 @@ let history = getSearchHistory();
 let currentOpenDate = null;
 
 let chartData = [];
+let chartCityName = "";
 let chartRequest;
 
 renderHistory();
@@ -30,7 +35,14 @@ const chart = new window.ApexCharts(document.querySelector("#chart"), {
     chart: {
         type: "line",
         height: 340,
-        toolbar: { show: false }
+        toolbar: { show: false },
+        events: {
+            dataPointSelection(_event, _chart, { dataPointIndex }) {
+                if (dataPointIndex < 0) return;
+                chartHorizon.value = String(dataPointIndex + 1);
+                renderChartInsight();
+            }
+        }
     },
     series: [],
     xaxis: {
@@ -58,10 +70,12 @@ const chart = new window.ApexCharts(document.querySelector("#chart"), {
 let chartRender = chart.render();
 
 chartMode.addEventListener("change", () => renderErrorChart());
+chartHorizon.addEventListener("change", renderChartInsight);
 
 function renderErrorChart(message = chartStatus.textContent) {
     chartStatus.textContent = message;
     chartMode.disabled = chartData.length === 0;
+    renderChartInsight();
     const metric = chartMode.value;
     const series = chartData.map(source => ({
         name: source.name,
@@ -82,6 +96,55 @@ function renderErrorChart(message = chartStatus.textContent) {
             chartStatus.textContent = "Не вдалося побудувати графік.";
             chartStatus.classList.add("forecast-error-chart__status--render-error");
         });
+}
+
+function renderChartInsight() {
+    chartInsight.hidden = chartData.length === 0;
+    if (chartInsight.hidden) return;
+
+    const index = Number(chartHorizon.value) - 1;
+    const metric = chartMode.value;
+    const modeLabel = chartMode.selectedOptions[0].textContent;
+    const horizonLabel = chartHorizon.selectedOptions[0].textContent;
+    chartInsightContext.textContent = `${chartCityName} · ${modeLabel} · ${horizonLabel}`;
+
+    const available = chartData.filter(source => source.counts[index] > 0);
+    if (!available.length) {
+        chartInsightText.textContent = "На цьому горизонті ще немає даних.";
+        return;
+    }
+    if (available.length === 1) {
+        chartInsightText.textContent = `На цьому горизонті дані є лише від ${available[0].name}. Для порівняння потрібне ще одне джерело.`;
+        return;
+    }
+
+    const ranking = available.flatMap(source => {
+        const comparison = source.comparison?.[index];
+        return comparison ? [{ name: source.name, error: comparison[metric], count: comparison.count }] : [];
+    }).sort((first, second) => first.error - second.error || first.name.localeCompare(second.name, "uk"));
+
+    if (ranking.length < 2) {
+        chartInsightText.textContent = "Для цього горизонту бракує спільних дат, за якими можна порівняти всі джерела з даними.";
+        return;
+    }
+
+    const best = ranking[0];
+    const leaders = ranking.filter(source => source.error === best.error);
+    const otherSources = ranking.slice(leaders.length);
+    const names = leaders.map(source => source.name).join(", ");
+    const emphasis = document.createElement("strong");
+    emphasis.textContent = `${names} — ${errorFormat.format(best.error)} °C`;
+
+    const intro = leaders.length === 1
+        ? "Найменша середня похибка була у "
+        : "Однакову найменшу середню похибку мали ";
+    const others = otherSources.map(source => `${source.name} — ${errorFormat.format(source.error)} °C`);
+    const comparisonText = others.length ? ` Решта джерел у цьому порівнянні — ${others.join(", ")}.` : "";
+    chartInsightText.replaceChildren(
+        intro,
+        emphasis,
+        `.${comparisonText} Кількість спільних дат порівняння — ${best.count}.`
+    );
 }
 
 function getSearchHistory() {
@@ -182,6 +245,7 @@ async function fetchChartData(cityName) {
         const data = await response.json();
         if (request.signal.aborted) return;
 
+        chartCityName = cityName;
         chartData = data;
         renderErrorChart(data.length ? "" : "Недостатньо даних для цього міста.");
 

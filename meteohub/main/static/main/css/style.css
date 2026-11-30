@@ -295,6 +295,43 @@ header h1 {
     max-width: 1050px;
 }
 
+.forecast-error-chart__description {
+    margin: 0 0 20px;
+    max-width: 72ch;
+    color: var(--navy-light);
+    line-height: 1.65;
+}
+
+.forecast-error-chart__insight {
+    display: block;
+    box-sizing: border-box;
+    margin-top: 16px;
+    padding: 16px 20px;
+    border: 1px solid rgba(230, 152, 47, 0.28);
+    border-radius: var(--main-radius);
+    background: var(--amber-soft);
+    color: var(--navy);
+}
+
+.forecast-error-chart__insight[hidden] {
+    display: none;
+}
+
+.forecast-error-chart__insight h3 {
+    margin: 0 0 12px;
+    font-size: 18px;
+}
+
+.forecast-error-chart__insight-context {
+    margin: 0 0 6px;
+    font-weight: 700;
+}
+
+.forecast-error-chart__insight-text {
+    margin: 0;
+    line-height: 1.65;
+}
+
 .forecast-error-chart__controls {
     display: flex;
     flex-wrap: wrap;

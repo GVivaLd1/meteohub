@@ -82,6 +82,7 @@ class ChartDataTests(TestCase):
             "max": [4.0, None, None, None, None, None],
             "min": [2.0, None, None, None, None, None],
             "counts": [2, 0, 0, 0, 0, 0],
+            "comparison": [None] * 6,
         }])
 
     def test_rounds_all_three_metrics_to_one_decimal(self):
@@ -196,6 +197,68 @@ class ChartDataTests(TestCase):
         self.create_report("Sinoptik", reference_date - timedelta(days=1), horizon=1)
 
         self.assertEqual(self.get_city_series(), [])
+
+    def test_comparison_averages_only_dates_shared_at_the_same_horizon(self):
+        first = self.today - timedelta(days=1)
+        second = self.today - timedelta(days=2)
+        third = self.today - timedelta(days=3)
+        for target in (first, second, third):
+            self.create_report("Open-Meteo", target)
+
+        self.create_report("Sinoptik", first, horizon=1, max_temp=14)
+        self.create_report("Sinoptik", second, horizon=1, min_temp=0, max_temp=6)
+        self.create_report("Meteofor", first, horizon=1, max_temp=12)
+        self.create_report("Meteofor", third, horizon=1, max_temp=20)
+        self.create_report("Foreca", first, horizon=2)
+
+        by_source = {series["name"]: series for series in self.get_city_series()}
+
+        self.assertEqual(by_source["Sinoptik"]["max"][0], 4.0)
+        self.assertEqual(by_source["Sinoptik"]["counts"][0], 2)
+        self.assertEqual(by_source["Meteofor"]["max"][0], 8.0)
+        self.assertEqual(by_source["Meteofor"]["counts"][0], 2)
+        self.assertEqual(
+            by_source["Sinoptik"]["comparison"][0],
+            {"data": 3.0, "max": 6.0, "min": 0.0, "count": 1},
+        )
+        self.assertEqual(
+            by_source["Meteofor"]["comparison"][0],
+            {"data": 2.0, "max": 4.0, "min": 0.0, "count": 1},
+        )
+        self.assertEqual(by_source["Foreca"]["comparison"], [None] * 6)
+
+    def test_comparison_is_empty_if_sources_have_no_dates_in_common(self):
+        first = self.today - timedelta(days=1)
+        second = self.today - timedelta(days=2)
+        self.create_report("Open-Meteo", first)
+        self.create_report("Open-Meteo", second)
+        self.create_report("Sinoptik", first, horizon=1)
+        self.create_report("Meteofor", second, horizon=1)
+
+        series = self.get_city_series()
+
+        self.assertEqual(len(series), 2)
+        for source in series:
+            with self.subTest(source=source["name"]):
+                self.assertEqual(source["data"][0], 0.0)
+                self.assertEqual(source["counts"][0], 1)
+                self.assertEqual(source["comparison"], [None] * 6)
+
+    def test_comparison_requires_a_date_shared_by_every_source_at_the_horizon(self):
+        first = self.today - timedelta(days=1)
+        second = self.today - timedelta(days=2)
+        for target in (first, second):
+            self.create_report("Open-Meteo", target)
+
+        self.create_report("Sinoptik", first, horizon=3)
+        self.create_report("Sinoptik", second, horizon=3)
+        self.create_report("Meteofor", first, horizon=3)
+        self.create_report("Foreca", second, horizon=3)
+
+        series = self.get_city_series()
+
+        self.assertEqual(len(series), 3)
+        self.assertTrue(all(source["comparison"][2] is None for source in series))
 
 
 class WeatherApiTests(TestCase):

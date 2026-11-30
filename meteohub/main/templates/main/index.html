@@ -154,16 +154,24 @@
         <section id="statistics" class="page-section page-section--statistics">
             <div class="section-header">
                 <span class="section-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="20" x2="20" y2="20"/><rect x="6" y="12" width="3" height="8"/><rect x="11" y="7" width="3" height="13"/><rect x="16" y="10" width="3" height="10"/></svg>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="20" x2="20" y2="20"/><rect x="6" y="12" width="3" height="8"/><rect x="11" y="7" width="3" height="13"/><rect x="16" y="3" width="3" height="17"/></svg>
                 </span>
                 <h2>Статистика</h2>
             </div>
 
             <div class="forecast-error-chart">
+                <p class="forecast-error-chart__description">
+                    Графік показує, на скільки градусів у середньому прогнози відхилялися
+                    від даних Open-Meteo. Що нижча точка на графіку, то ближчим був прогноз до цього еталона.
+                    Горизонт у 3 дні означає, що прогноз зібрали за три дні до цільової дати.
+                    Зведена похибка усереднює похибки добового максимуму й мінімуму.
+                    Для висновку похибки перераховуються за датами, спільними для всіх
+                    джерел із даними на вибраному горизонті.
+                </p>
                 <div class="forecast-error-chart__controls">
                     <label for="chart-error-mode" class="forecast-error-chart__label">Похибка прогнозу</label>
                     <select id="chart-error-mode" class="forecast-error-chart__mode"
-                            aria-controls="chart" disabled>
+                            aria-controls="chart chart-insight" disabled>
                         <option value="data">Зведена</option>
                         <option value="max">Максимум</option>
                         <option value="min">Мінімум</option>
@@ -171,6 +179,26 @@
                 </div>
                 <p id="chart-status" role="status" class="forecast-error-chart__status">Оберіть місто, щоб переглянути статистику.</p>
                 <div id="chart"></div>
+
+                <section id="chart-insight" class="forecast-error-chart__insight"
+                         aria-labelledby="chart-insight-title" hidden>
+                    <h3 id="chart-insight-title">Висновок</h3>
+                    <div class="forecast-error-chart__controls">
+                        <label for="chart-horizon" class="forecast-error-chart__label">Горизонт для висновку</label>
+                        <select id="chart-horizon" class="forecast-error-chart__mode" aria-controls="chart-insight">
+                            <option value="1">На 1 день</option>
+                            <option value="2">На 2 дні</option>
+                            <option value="3">На 3 дні</option>
+                            <option value="4">На 4 дні</option>
+                            <option value="5">На 5 днів</option>
+                            <option value="6">На 6 днів</option>
+                        </select>
+                    </div>
+                    <div role="status">
+                        <p id="chart-insight-context" class="forecast-error-chart__insight-context"></p>
+                        <p id="chart-insight-text" class="forecast-error-chart__insight-text"></p>
+                    </div>
+                </section>
             </div>
         </section>
     </main>
