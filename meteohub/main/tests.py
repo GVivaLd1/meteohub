@@ -302,6 +302,142 @@ class ChartDataTests(TestCase):
         self.assertTrue(all(source["comparison"][2] is None for source in series))
 
 
+class ForecastHistoryTests(TestCase):
+    today = date(2026, 1, 15)
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.city = City.objects.create(name="Київ")
+
+    def setUp(self):
+        self.url = reverse("forecast_history")
+        view_date = self.enterContext(patch("main.views.date", wraps=date))
+        view_date.today.return_value = self.today
+
+    def create_report(self, source, target, *, horizon=0, max_temp=3, min_temp=-5, city=None):
+        forecast_date = None if horizon is None else target - timedelta(days=horizon)
+        WeatherReport.objects.create(
+            city=self.city if city is None else city,
+            source=source,
+            target_date=target,
+            forecast_date=forecast_date,
+            max_temp=max_temp,
+            min_temp=min_temp,
+        )
+
+    def get_days(self):
+        response = self.client.get(self.url, {"city": self.city.name})
+        self.assertEqual(response.status_code, 200)
+        return response.json()["days"]
+
+    def test_requires_a_known_city(self):
+        for params, status in (
+            ({}, 400),
+            ({"city": ""}, 400),
+            ({"city": "Невідоме місто"}, 404),
+        ):
+            with self.subTest(params=params):
+                self.assertEqual(self.client.get(self.url, params).status_code, status)
+
+    def test_returns_saved_temperatures_from_horizon_six_to_one_for_each_date(self):
+        latest = self.today - timedelta(days=1)
+        earlier = self.today - timedelta(days=3)
+        self.create_report("Open-Meteo", latest)
+        self.create_report("Open-Meteo", earlier, max_temp=5, min_temp=-6)
+        self.create_report("Sinoptik", latest, horizon=6, max_temp=12, min_temp=-1)
+        self.create_report("Sinoptik", latest, horizon=3, max_temp=7, min_temp=0)
+        self.create_report("Sinoptik", latest, horizon=1, max_temp=4, min_temp=-3)
+        self.create_report("Meteofor", latest, horizon=2, max_temp=5, min_temp=-4)
+        self.create_report("Sinoptik", earlier, horizon=1, max_temp=6)
+
+        self.assertEqual(self.get_days(), [
+            {
+                "date": "2026-01-14",
+                "reference": {"max": 3, "min": -5},
+                "series": [
+                    {
+                        "name": "Meteofor",
+                        "max": [None, None, None, None, 5, None],
+                        "min": [None, None, None, None, -4, None],
+                    },
+                    {
+                        "name": "Sinoptik",
+                        "max": [12, None, None, 7, None, 4],
+                        "min": [-1, None, None, 0, None, -3],
+                    },
+                ],
+            },
+            {
+                "date": "2026-01-12",
+                "reference": {"max": 5, "min": -6},
+                "series": [
+                    {
+                        "name": "Sinoptik",
+                        "max": [None, None, None, None, None, 6],
+                        "min": [None, None, None, None, None, -5],
+                    },
+                ],
+            },
+        ])
+
+    def test_limits_history_to_past_thirty_days_and_the_requested_city(self):
+        latest = self.today - timedelta(days=1)
+        oldest = self.today - timedelta(days=30)
+        past_window = oldest - timedelta(days=1)
+        other_city = City.objects.create(name="Львів")
+        for target in (latest, oldest, past_window, self.today):
+            self.create_report("Open-Meteo", target)
+            self.create_report("Sinoptik", target, horizon=1)
+        self.create_report("Open-Meteo", latest, city=other_city, max_temp=20)
+        self.create_report("Meteofor", latest, city=other_city, horizon=1, max_temp=25)
+
+        days = self.get_days()
+
+        self.assertEqual([day["date"] for day in days], [latest.isoformat(), oldest.isoformat()])
+        self.assertEqual(days[0]["reference"]["max"], 3)
+        self.assertEqual([item["name"] for item in days[0]["series"]], ["Sinoptik"])
+
+    def test_requires_same_day_open_meteo_reference_and_valid_horizons(self):
+        target = self.today - timedelta(days=1)
+        without_reference = self.today - timedelta(days=2)
+        self.create_report("Open-Meteo", target)
+        self.create_report("Open-Meteo", target, horizon=2, max_temp=25)
+        self.create_report("Open-Meteo", without_reference, horizon=2, max_temp=25)
+        self.create_report("Sinoptik", without_reference, horizon=1)
+        self.create_report("Sinoptik", target, horizon=1, max_temp=4)
+        for horizon in (-1, 0, 7, None):
+            self.create_report("Meteofor", target, horizon=horizon, max_temp=25)
+
+        day, = self.get_days()
+
+        self.assertEqual(day["date"], target.isoformat())
+        self.assertEqual(day["reference"]["max"], 3)
+        self.assertEqual([item["name"] for item in day["series"]], ["Sinoptik"])
+
+    def test_preserves_available_temperature_when_other_metric_is_missing(self):
+        target = self.today - timedelta(days=1)
+        self.create_report("Open-Meteo", target, max_temp=0, min_temp=None)
+        self.create_report("Sinoptik", target, horizon=3, max_temp=0)
+        self.create_report("Sinoptik", target, horizon=1, max_temp=1, min_temp=None)
+        self.create_report("Meteofor", target, horizon=1, max_temp=None)
+
+        day, = self.get_days()
+
+        self.assertEqual(day["reference"], {"max": 0, "min": None})
+        self.assertEqual(day["series"], [{
+            "name": "Sinoptik",
+            "max": [None, None, None, 0, None, 1],
+            "min": [None] * 6,
+        }])
+
+    def test_returns_empty_history_when_no_temperatures_can_be_compared(self):
+        target = self.today - timedelta(days=1)
+        self.create_report("Open-Meteo", target, max_temp=3, min_temp=None)
+        self.create_report("Sinoptik", target, horizon=1, max_temp=None, min_temp=-5)
+
+        self.assertEqual(self.get_days(), [])
+
+
 class WeatherApiTests(TestCase):
     today = date(2026, 1, 29)
 

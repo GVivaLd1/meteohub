@@ -18,6 +18,21 @@ const biasSection = document.querySelector("#forecast-bias");
 const biasMode = document.querySelector("#forecast-bias-mode");
 const biasChartElement = document.querySelector("#forecast-bias-chart");
 const biasStatus = document.querySelector("#forecast-bias-status");
+const forecastHistoryDate = document.querySelector("#forecast-history-date");
+const forecastHistoryMode = document.querySelector("#forecast-history-mode");
+const forecastHistoryElement = document.querySelector("#forecast-history-chart");
+const forecastHistoryStatus = document.querySelector("#forecast-history-status");
+const forecastHistorySourceColors = new Map([
+    ["Sinoptik", "#0072B2"],
+    ["Meteofor", "#C45100"],
+    ["Foreca", "#00835F"],
+    ["Pogoda & Radar", "#8646A8"]
+]);
+const forecastHistoryFallbackColors = ["#B23A71", "#726320", "#5E608F", "#6C4E31"];
+const forecastHistoryDateFormat = new Intl.DateTimeFormat("uk-UA", {
+    dateStyle: "medium",
+    timeZone: "UTC"
+});
 const errorFormat = new Intl.NumberFormat("uk-UA", { maximumFractionDigits: 1 });
 const biasFormat = new Intl.NumberFormat("uk-UA", {
     maximumFractionDigits: 1,
@@ -38,6 +53,10 @@ let chartCityName = "";
 let chartRequest;
 let biasChart;
 let biasRender = Promise.resolve();
+let forecastHistoryDays = new Map();
+let forecastHistoryRequest;
+let forecastHistoryChart;
+let forecastHistoryRender = Promise.resolve();
 
 renderHistory();
 
@@ -82,6 +101,8 @@ let chartRender = chart.render();
 chartMode.addEventListener("change", () => renderErrorChart());
 chartHorizon.addEventListener("change", renderChartInsight);
 biasMode.addEventListener("change", renderBiasChart);
+forecastHistoryDate.addEventListener("change", renderForecastHistory);
+forecastHistoryMode.addEventListener("change", renderForecastHistory);
 
 function renderErrorChart(message = chartStatus.textContent) {
     chartStatus.textContent = message;
@@ -226,6 +247,120 @@ function renderBiasChart() {
     });
 }
 
+function renderForecastHistory() {
+    const request = forecastHistoryRequest;
+    forecastHistoryRender = forecastHistoryRender.then(async () => {
+        if (request !== forecastHistoryRequest) return;
+        const day = forecastHistoryDays.get(forecastHistoryDate.value);
+        if (!day) return;
+
+        const metric = forecastHistoryMode.value;
+        const forecasts = day.series
+            .filter(source => source[metric].some(Number.isFinite))
+            .map(source => ({ name: source.name, data: source[metric] }));
+        forecastHistoryElement.hidden = forecasts.length === 0;
+        if (forecastHistoryElement.hidden) {
+            forecastHistoryStatus.textContent = "На цю дату немає даних для вибраної температури.";
+            return;
+        }
+
+        const series = [
+            ...forecasts,
+            { name: "Open-Meteo (еталон)", data: Array(6).fill(day.reference[metric]) }
+        ];
+        const sourceColors = forecasts.map(({ name }, index) =>
+            forecastHistorySourceColors.get(name)
+            ?? forecastHistoryFallbackColors[index % forecastHistoryFallbackColors.length]
+        );
+        const options = {
+            series,
+            colors: [...sourceColors, "#526475"],
+            stroke: { curve: "straight", dashArray: [...forecasts.map(() => 0), 6] },
+            markers: { size: [...forecasts.map(() => 4), 0], showNullDataPoints: false }
+        };
+        if (forecastHistoryChart) {
+            await forecastHistoryChart.updateOptions(options, false, false);
+        } else {
+            const chart = new window.ApexCharts(forecastHistoryElement, {
+                ...options,
+                chart: { type: "line", height: 320, toolbar: { show: false } },
+                xaxis: {
+                    categories: ["6", "5", "4", "3", "2", "1"],
+                    title: { text: "Днів до цільової дати" }
+                },
+                yaxis: {
+                    title: { text: "Температура, °C" },
+                    labels: { formatter: value => errorFormat.format(value) }
+                },
+                tooltip: {
+                    shared: true,
+                    intersect: false,
+                    hideEmptySeries: false,
+                    y: {
+                        formatter(_value, { seriesIndex, dataPointIndex, w }) {
+                            const temperature = w.config.series[seriesIndex].data[dataPointIndex];
+                            return Number.isFinite(temperature)
+                                ? `${errorFormat.format(temperature)} °C`
+                                : "Немає даних";
+                        }
+                    }
+                }
+            });
+            await chart.render();
+            forecastHistoryChart = chart;
+        }
+        if (request === forecastHistoryRequest) forecastHistoryStatus.textContent = "";
+    }).catch(error => {
+        if (request !== forecastHistoryRequest) return;
+        console.error("Помилка побудови історії прогнозів", error);
+        forecastHistoryElement.hidden = true;
+        forecastHistoryStatus.textContent = "Не вдалося побудувати графік історії прогнозів.";
+    });
+}
+
+async function fetchForecastHistory(cityName) {
+    forecastHistoryRequest?.abort();
+    const request = new AbortController();
+    forecastHistoryRequest = request;
+    forecastHistoryDays = new Map();
+    forecastHistoryDate.replaceChildren(new Option("Оберіть дату", ""));
+    forecastHistoryDate.disabled = true;
+    forecastHistoryMode.disabled = true;
+    forecastHistoryElement.hidden = true;
+    forecastHistoryStatus.textContent = "Завантаження історії прогнозів…";
+
+    try {
+        const params = new URLSearchParams({ city: cityName });
+        const response = await fetch(`/api/forecast-history/?${params}`, { signal: request.signal });
+        if (!response.ok) {
+            throw new Error(`Помилка сервера: ${response.status}`);
+        }
+
+        const { days } = await response.json();
+        if (request.signal.aborted) return;
+
+        if (!days.length) {
+            forecastHistoryDate.replaceChildren(new Option("Немає дат", ""));
+            forecastHistoryStatus.textContent = "За останні 30 днів для цього міста немає прогнозів із даними Open-Meteo для порівняння.";
+            return;
+        }
+
+        forecastHistoryDays = new Map(days.map(day => [day.date, day]));
+        forecastHistoryDate.replaceChildren(...days.map(day =>
+            new Option(forecastHistoryDateFormat.format(new Date(day.date)), day.date)
+        ));
+        forecastHistoryDate.value = days[0].date;
+        forecastHistoryDate.disabled = false;
+        forecastHistoryMode.disabled = false;
+        renderForecastHistory();
+    } catch (error) {
+        if (request.signal.aborted) return;
+        console.error("Помилка завантаження історії прогнозів", error);
+        forecastHistoryDate.replaceChildren(new Option("Немає дат", ""));
+        forecastHistoryStatus.textContent = "Не вдалося завантажити історію прогнозів.";
+    }
+}
+
 function getSearchHistory() {
     const history = localStorage.getItem("weather_search_history");
     return history ? JSON.parse(history) : [];
@@ -307,6 +442,7 @@ function renderHistory() {
 }
 
 async function fetchChartData(cityName) {
+    fetchForecastHistory(cityName);
     chartRequest?.abort();
     const request = new AbortController();
     chartRequest = request;

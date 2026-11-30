@@ -264,3 +264,54 @@ def get_chart_data(request):
         for source, series in series_by_source.items()
     ]
     return JsonResponse(chart_data, safe=False)
+
+def get_forecast_history(request):
+    search_query = request.GET.get("city")
+    if not search_query:
+        return JsonResponse({"error": "Не вказано місто"}, status=400)
+
+    city = City.objects.filter(name__iexact=search_query).first()
+    if not city:
+        return JsonResponse({"error": "Місто не знайдено"}, status=404)
+
+    today = date.today()
+    reports = WeatherReport.objects.filter(
+        city=city,
+        target_date__range=(today - timedelta(days=30), today - timedelta(days=1)),
+        forecast_date__isnull=False,
+    )
+    references = {
+        report.target_date: report
+        for report in reports.filter(source="Open-Meteo", forecast_date=F("target_date"))
+    }
+
+    history_by_date = defaultdict(lambda: defaultdict(lambda: {
+        "max": [None] * 6,
+        "min": [None] * 6,
+    }))
+    forecasts = reports.filter(target_date__in=references).exclude(source="Open-Meteo")
+    for forecast in forecasts:
+        horizon = (forecast.target_date - forecast.forecast_date).days
+        if not 1 <= horizon <= 6:
+            continue
+
+        reference = references[forecast.target_date]
+        for metric, temperature, reference_temperature in (
+            ("max", forecast.max_temp, reference.max_temp),
+            ("min", forecast.min_temp, reference.min_temp),
+        ):
+            if temperature is not None and reference_temperature is not None:
+                source_history = history_by_date[forecast.target_date][forecast.source]
+                source_history[metric][6 - horizon] = temperature
+
+    days = []
+    for target_date in sorted(history_by_date, reverse=True):
+        reference = references[target_date]
+        series = history_by_date[target_date]
+        days.append({
+            "date": target_date.isoformat(),
+            "reference": {"max": reference.max_temp, "min": reference.min_temp},
+            "series": [{"name": source, **series[source]} for source in sorted(series)],
+        })
+
+    return JsonResponse({"days": days})

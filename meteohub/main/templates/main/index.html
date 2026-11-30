@@ -219,6 +219,29 @@
                     <p id="forecast-bias-status" class="forecast-error-chart__bias-status" role="status"></p>
                     <div id="forecast-bias-chart"></div>
                 </section>
+
+                <section class="forecast-history" aria-labelledby="forecast-history-title">
+                    <h3 id="forecast-history-title">Як змінювався прогноз</h3>
+                    <p class="forecast-error-chart__description">
+                        Обери дату, щоб побачити, як джерела переглядали прогноз у міру її
+                        наближення. Пунктир показує температуру за даними Open-Meteo.
+                    </p>
+                    <div class="forecast-error-chart__controls">
+                        <label for="forecast-history-date" class="forecast-error-chart__label">Цільова дата</label>
+                        <select id="forecast-history-date" class="forecast-error-chart__mode"
+                                aria-controls="forecast-history-chart" disabled>
+                            <option value="">Оберіть місто</option>
+                        </select>
+                        <label for="forecast-history-mode" class="forecast-error-chart__label">Добова температура</label>
+                        <select id="forecast-history-mode" class="forecast-error-chart__mode"
+                                aria-controls="forecast-history-chart" disabled>
+                            <option value="max">Максимум</option>
+                            <option value="min">Мінімум</option>
+                        </select>
+                    </div>
+                    <p id="forecast-history-status" class="forecast-history__status" role="status"></p>
+                    <div id="forecast-history-chart" hidden></div>
+                </section>
             </div>
         </section>
     </main>

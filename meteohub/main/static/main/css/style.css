@@ -332,7 +332,8 @@ header h1 {
     line-height: 1.65;
 }
 
-.forecast-error-chart__bias {
+.forecast-error-chart__bias,
+.forecast-history {
     display: block;
     margin-top: 28px;
     padding-top: 20px;
@@ -344,12 +345,14 @@ header h1 {
     display: none;
 }
 
-.forecast-error-chart__bias h3 {
+.forecast-error-chart__bias h3,
+.forecast-history h3 {
     margin: 0 0 10px;
     font-size: 20px;
 }
 
-.forecast-error-chart__bias-status {
+.forecast-error-chart__bias-status,
+.forecast-history__status {
     margin: 0;
     color: var(--navy-light);
 }
