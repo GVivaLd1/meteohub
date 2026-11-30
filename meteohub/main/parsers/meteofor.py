@@ -43,7 +43,10 @@ weather_map = {
 
 city_codes_map = {
     "odesa": "4982",
-    "kyiv": "4944"
+    "kyiv": "4944",
+    "lviv": "4949",
+    "rivne": "4940",
+    "dnipro": "5077"
 }
 
 headers = {
