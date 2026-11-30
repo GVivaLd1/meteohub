@@ -1,8 +1,11 @@
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
+from re import findall
+from unittest import expectedFailure
 from unittest.mock import patch
 
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from main.models import City, WeatherReport
 
@@ -193,3 +196,252 @@ class ChartDataTests(TestCase):
         self.create_report("Sinoptik", reference_date - timedelta(days=1), horizon=1)
 
         self.assertEqual(self.get_city_series(), [])
+
+
+class WeatherApiTests(TestCase):
+    today = date(2026, 1, 29)
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.city = City.objects.create(name="Київ")
+
+    def setUp(self):
+        self.url = reverse("api_weather")
+        view_date = self.enterContext(patch("main.views.date", wraps=date))
+        view_date.today.return_value = self.today
+
+    def create_report(
+        self,
+        source,
+        *,
+        min_temp,
+        max_temp,
+        condition="clear",
+        day_offset=0,
+        forecast_date=None,
+        city=None,
+    ):
+        target = self.today + timedelta(days=day_offset)
+        return WeatherReport.objects.create(
+            city=self.city if city is None else city,
+            source=source,
+            target_date=target,
+            forecast_date=min(self.today, target) if forecast_date is None else forecast_date,
+            min_temp=min_temp,
+            max_temp=max_temp,
+            condition=condition,
+        )
+
+    def get_weather(self):
+        response = self.client.get(self.url, {"city": self.city.name})
+        self.assertEqual(response.status_code, 200)
+        return response.json()
+
+    def test_requires_city(self):
+        for params in ({}, {"city": ""}):
+            with self.subTest(params=params):
+                response = self.client.get(self.url, params)
+
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json(), {"error": "Не вказано місто"})
+
+    def test_returns_not_found_for_unknown_city(self):
+        response = self.client.get(self.url, {"city": "Невідоме місто"})
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json(), {"error": "Місто не знайдено"})
+
+    def test_returns_seven_consecutive_days_across_month_boundary(self):
+        weather = self.get_weather()
+        expected_dates = ["29.01", "30.01", "31.01", "01.02", "02.02", "03.02", "04.02"]
+
+        self.assertEqual(findall(r'\bdata-date="([^"]+)"', weather["days_html"]), expected_dates)
+        self.assertCountEqual(weather["days_statistics"], expected_dates)
+
+    def test_renders_one_row_per_source_with_placeholders_for_missing_days(self):
+        self.create_report("Sinoptik", min_temp=-4, max_temp=8)
+        self.create_report("Meteofor", min_temp=2, max_temp=14, day_offset=6)
+
+        html = self.get_weather()["days_html"]
+
+        self.assertInHTML('<h3 id="city-header">Прогнози для міста Київ</h3>', html)
+        self.assertEqual(html.count('class="source-report"'), 2)
+        self.assertInHTML('<div class="source-name source-left">Sinoptik</div>', html, count=1)
+        self.assertInHTML('<div class="source-name source-left">Meteofor</div>', html, count=1)
+        self.assertInHTML('<span class="temp-min">-4°</span>', html, count=1)
+        self.assertInHTML('<span class="temp-max">14°</span>', html, count=1)
+        self.assertInHTML('<div class="day-report-undefined">Немає даних</div>', html, count=12)
+
+    def test_excludes_other_cities_and_dates_outside_forecast_week(self):
+        lviv = City.objects.create(name="Львів")
+        self.create_report("Sinoptik", min_temp=-3, max_temp=8)
+        self.create_report("Meteofor", min_temp=1, max_temp=12, day_offset=6)
+        self.create_report("Foreca", min_temp=-39, max_temp=40, day_offset=-1)
+        self.create_report("Foreca", min_temp=-49, max_temp=50, day_offset=7)
+        self.create_report("Pogoda & Radar", min_temp=-59, max_temp=60, city=lviv)
+
+        weather = self.get_weather()
+
+        self.assertNotIn("Foreca", weather["days_html"])
+        self.assertNotIn("Pogoda", weather["days_html"])
+        self.assertEqual(weather["general_statistics"]["lowest_temp"], [-3, "Sinoptik"])
+        self.assertEqual(weather["general_statistics"]["highest_temp"], [12, "Meteofor"])
+
+    def test_calculates_general_and_daily_statistics(self):
+        self.create_report("Sinoptik", min_temp=-4, max_temp=8, condition="clear")
+        self.create_report("Foreca", min_temp=-2, max_temp=12, condition="clear")
+        self.create_report("Meteofor", min_temp=2, max_temp=10, condition="rain")
+        self.create_report("Pogoda & Radar", min_temp=-8, max_temp=14, day_offset=1)
+
+        weather = self.get_weather()
+
+        self.assertEqual(weather["general_statistics"], {
+            "lowest_temp": [-8, "Pogoda & Radar"],
+            "highest_temp": [14, "Pogoda & Radar"],
+            "most_frequent_condition": "Ясно",
+            "least_frequent_condition": "Дощ",
+        })
+        self.assertEqual(weather["days_statistics"]["29.01"], {
+            "avg_min": -1,
+            "avg_max": 10,
+            "lowest_temp": [-4, "Sinoptik"],
+            "highest_temp": [12, "Foreca"],
+            "most_frequent_condition": "Ясно",
+            "least_frequent_condition": "Дощ",
+        })
+
+    def test_includes_all_weather_conditions_tied_in_frequency(self):
+        self.create_report("Sinoptik", min_temp=-4, max_temp=8, condition="clear")
+        self.create_report("Foreca", min_temp=-2, max_temp=10, condition="rain")
+
+        weather = self.get_weather()
+
+        for stats in (weather["general_statistics"], weather["days_statistics"]["29.01"]):
+            for field in ("most_frequent_condition", "least_frequent_condition"):
+                with self.subTest(field=field, stats=stats):
+                    self.assertCountEqual(stats[field].split(" / "), ["Ясно", "Дощ"])
+
+    def test_returns_empty_statistics_for_days_without_forecasts(self):
+        weather = self.get_weather()
+
+        self.assertNotIn('class="source-report"', weather["days_html"])
+        self.assertEqual(weather["general_statistics"], {
+            "lowest_temp": None,
+            "highest_temp": None,
+            "most_frequent_condition": "Немає даних",
+            "least_frequent_condition": "Немає даних",
+        })
+        for day, stats in weather["days_statistics"].items():
+            with self.subTest(day=day):
+                self.assertIsNone(stats["lowest_temp"])
+                self.assertIsNone(stats["highest_temp"])
+                self.assertIsNone(stats.get("avg_min"))
+                self.assertIsNone(stats.get("avg_max"))
+                self.assertEqual(stats["most_frequent_condition"], "Немає даних")
+                self.assertEqual(stats["least_frequent_condition"], "Немає даних")
+
+    @expectedFailure
+    def test_keeps_zero_as_a_valid_daily_average(self):
+        self.create_report("Sinoptik", min_temp=-2, max_temp=8)
+        self.create_report("Meteofor", min_temp=2, max_temp=12)
+
+        stats = self.get_weather()["days_statistics"]["29.01"]
+
+        self.assertEqual((stats.get("avg_min"), stats.get("avg_max")), (0, 10))
+
+    @expectedFailure
+    def test_missing_temperatures_do_not_replace_known_extremes(self):
+        self.create_report("Sinoptik", min_temp=-4, max_temp=8)
+        self.create_report("Meteofor", min_temp=None, max_temp=6)
+        self.create_report("Foreca", min_temp=-2, max_temp=None)
+
+        weather = self.get_weather()
+
+        for stats in (weather["general_statistics"], weather["days_statistics"]["29.01"]):
+            self.assertEqual(
+                (stats["lowest_temp"], stats["highest_temp"]),
+                ([-4, "Sinoptik"], [8, "Sinoptik"]),
+            )
+
+    @expectedFailure
+    def test_excludes_missing_conditions_from_frequency_statistics(self):
+        self.create_report("Sinoptik", min_temp=-4, max_temp=8, condition="clear")
+        self.create_report("Meteofor", min_temp=-2, max_temp=10, condition=None)
+
+        weather = self.get_weather()
+
+        for stats in (weather["general_statistics"], weather["days_statistics"]["29.01"]):
+            self.assertEqual(stats["most_frequent_condition"], "Ясно")
+            self.assertEqual(stats["least_frequent_condition"], "Ясно")
+
+    @expectedFailure
+    def test_uses_latest_forecast_for_cards_and_statistics(self):
+        # Proposed rule: compare the latest forecast from each source for each target day.
+        self.create_report("Sinoptik", min_temp=-4, max_temp=10, condition="clear")
+        self.create_report(
+            "Sinoptik",
+            min_temp=-28,
+            max_temp=38,
+            condition="rain",
+            forecast_date=self.today - timedelta(days=1),
+        )
+        self.create_report("Meteofor", min_temp=-2, max_temp=8, condition="clear")
+
+        weather = self.get_weather()
+        stats = weather["days_statistics"]["29.01"]
+
+        self.assertEqual((stats["avg_min"], stats["avg_max"]), (-3, 9))
+        self.assertEqual(stats["lowest_temp"], [-4, "Sinoptik"])
+        self.assertEqual(stats["highest_temp"], [10, "Sinoptik"])
+        self.assertEqual(weather["general_statistics"]["highest_temp"], [10, "Sinoptik"])
+        self.assertEqual(weather["general_statistics"]["least_frequent_condition"], "Ясно")
+        self.assertInHTML('<span class="temp-max">10°</span>', weather["days_html"], count=1)
+        self.assertNotIn("38°", weather["days_html"])
+
+
+class HomePageTests(TestCase):
+    now = datetime(2026, 1, 29, 15, 0, tzinfo=UTC)
+
+    def setUp(self):
+        self.url = reverse("home")
+        self.enterContext(timezone.override("UTC"))
+        template_clock = self.enterContext(patch("django.template.defaulttags.datetime", wraps=datetime))
+        template_clock.now.return_value = self.now
+
+    def create_report_at(self, city, source, parsed_at):
+        report = WeatherReport.objects.create(city=city, source=source)
+        WeatherReport.objects.filter(pk=report.pk).update(parsed_at=parsed_at)
+
+    def test_renders_empty_home_page_with_search_and_chart(self):
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "main/index.html")
+        self.assertIsNone(response.context["last_update_time"])
+        self.assertContains(response, "Невідомо")
+        for element in ("city-input", "city-search", "forecast-wrapper", "chart-error-mode", "chart"):
+            with self.subTest(element=element):
+                self.assertContains(response, f'id="{element}"', count=1)
+
+    def test_shows_most_recent_update_across_cities(self):
+        newest = self.now - timedelta(hours=2)
+        kyiv = City.objects.create(name="Київ")
+        lviv = City.objects.create(name="Львів")
+        self.create_report_at(lviv, "Meteofor", newest)
+        self.create_report_at(kyiv, "Sinoptik", newest - timedelta(days=1))
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["last_update_time"], newest)
+        self.assertContains(response, "Сьогодні, 13:00")
+
+    def test_shows_date_and_time_when_last_update_was_on_another_day(self):
+        last_update = datetime(2026, 1, 28, 9, 15, tzinfo=UTC)
+        city = City.objects.create(name="Київ")
+        self.create_report_at(city, "Sinoptik", last_update)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "28.01.2026, 09:15")
