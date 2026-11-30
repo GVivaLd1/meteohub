@@ -332,6 +332,28 @@ header h1 {
     line-height: 1.65;
 }
 
+.forecast-error-chart__bias {
+    display: block;
+    margin-top: 28px;
+    padding-top: 20px;
+    border-top: 1px solid rgba(52, 73, 94, 0.18);
+    color: var(--navy);
+}
+
+.forecast-error-chart__bias[hidden] {
+    display: none;
+}
+
+.forecast-error-chart__bias h3 {
+    margin: 0 0 10px;
+    font-size: 20px;
+}
+
+.forecast-error-chart__bias-status {
+    margin: 0;
+    color: var(--navy-light);
+}
+
 .forecast-error-chart__controls {
     display: flex;
     flex-wrap: wrap;

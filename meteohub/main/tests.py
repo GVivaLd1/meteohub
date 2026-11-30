@@ -83,6 +83,10 @@ class ChartDataTests(TestCase):
             "min": [2.0, None, None, None, None, None],
             "counts": [2, 0, 0, 0, 0, 0],
             "comparison": [None] * 6,
+            "bias": {
+                "max": [2.0, None, None, None, None, None],
+                "min": [2.0, None, None, None, None, None],
+            },
         }])
 
     def test_rounds_all_three_metrics_to_one_decimal(self):
@@ -99,6 +103,43 @@ class ChartDataTests(TestCase):
         self.assertEqual(series["max"][1], 1.7)
         self.assertEqual(series["min"][1], 0.7)
         self.assertEqual(series["counts"][1], 3)
+
+    def test_bias_keeps_direction_and_shows_gaps_by_horizon(self):
+        first = self.today - timedelta(days=1)
+        second = self.today - timedelta(days=2)
+        third = self.today - timedelta(days=3)
+        for target in (first, second, third):
+            self.create_report("Open-Meteo", target)
+
+        self.create_report("Sinoptik", first, horizon=1, max_temp=14, min_temp=-8)
+        self.create_report("Sinoptik", second, horizon=1, max_temp=6, min_temp=-6)
+        self.create_report("Sinoptik", third, horizon=6, min_temp=-2)
+        self.create_report("Meteofor", first, horizon=1, max_temp=5, min_temp=-2)
+
+        by_source = {series["name"]: series for series in self.get_city_series()}
+
+        self.assertEqual(by_source["Sinoptik"]["bias"], {
+            "max": [2.0, None, None, None, None, 0.0],
+            "min": [-3.0, None, None, None, None, 2.0],
+        })
+        self.assertEqual(by_source["Meteofor"]["bias"]["max"][0], -3.0)
+        self.assertEqual(by_source["Meteofor"]["bias"]["min"][0], 2.0)
+        self.assertEqual(by_source["Sinoptik"]["max"][0], 4.0)
+
+    def test_bias_can_be_zero_when_errors_in_opposite_directions_cancel(self):
+        first = self.today - timedelta(days=1)
+        second = self.today - timedelta(days=2)
+        self.create_report("Open-Meteo", first)
+        self.create_report("Open-Meteo", second)
+        self.create_report("Sinoptik", first, horizon=2, max_temp=11, min_temp=-6)
+        self.create_report("Sinoptik", second, horizon=2, max_temp=5, min_temp=-2)
+
+        series, = self.get_city_series()
+
+        self.assertEqual(series["bias"]["max"][1], 0.0)
+        self.assertEqual(series["bias"]["min"][1], 0.0)
+        self.assertEqual(series["max"][1], 3.0)
+        self.assertEqual(series["min"][1], 2.0)
 
     def test_distinguishes_zero_error_from_missing_data(self):
         target = self.today - timedelta(days=1)

@@ -177,8 +177,8 @@ def get_weather_data(request):
 def calculate_temperature_errors(errors):
     max_errors, min_errors = zip(*errors)
     count = len(max_errors)
-    max_total = sum(max_errors)
-    min_total = sum(min_errors)
+    max_total = sum(map(abs, max_errors))
+    min_total = sum(map(abs, min_errors))
     return {
         "data": round((max_total + min_total) / (2 * count), 1),
         "max": round(max_total / count, 1),
@@ -225,8 +225,8 @@ def get_chart_data(request):
         if fact is None or not 1 <= horizon <= 6:
             continue
 
-        error_max = abs(forecast.max_temp - fact.max_temp)
-        error_min = abs(forecast.min_temp - fact.min_temp)
+        error_max = forecast.max_temp - fact.max_temp
+        error_min = forecast.min_temp - fact.min_temp
         errors_by_horizon[horizon][forecast.source][forecast.target_date] = (
             error_max,
             error_min,
@@ -238,6 +238,7 @@ def get_chart_data(request):
         "min": [None] * 6,
         "counts": [0] * 6,
         "comparison": [None] * 6,
+        "bias": {"max": [None] * 6, "min": [None] * 6},
     })
     for horizon, sources in errors_by_horizon.items():
         index = horizon - 1
@@ -247,7 +248,11 @@ def get_chart_data(request):
             metrics = calculate_temperature_errors(errors.values())
             for metric in ("data", "max", "min"):
                 series[metric][index] = metrics[metric]
-            series["counts"][index] = metrics["count"]
+            count = metrics["count"]
+            series["counts"][index] = count
+            max_errors, min_errors = zip(*errors.values())
+            series["bias"]["max"][index] = round(sum(max_errors) / count, 1)
+            series["bias"]["min"][index] = round(sum(min_errors) / count, 1)
 
             if len(sources) > 1 and common_dates:
                 series["comparison"][index] = calculate_temperature_errors(

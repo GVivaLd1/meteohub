@@ -14,7 +14,15 @@ const chartHorizon = document.querySelector("#chart-horizon");
 const chartInsight = document.querySelector("#chart-insight");
 const chartInsightContext = document.querySelector("#chart-insight-context");
 const chartInsightText = document.querySelector("#chart-insight-text");
+const biasSection = document.querySelector("#forecast-bias");
+const biasMode = document.querySelector("#forecast-bias-mode");
+const biasChartElement = document.querySelector("#forecast-bias-chart");
+const biasStatus = document.querySelector("#forecast-bias-status");
 const errorFormat = new Intl.NumberFormat("uk-UA", { maximumFractionDigits: 1 });
+const biasFormat = new Intl.NumberFormat("uk-UA", {
+    maximumFractionDigits: 1,
+    signDisplay: "exceptZero"
+});
 
 const rawDaysDATA = document.querySelector("#days-stats").textContent;
 let daysData = JSON.parse(rawDaysDATA);
@@ -28,6 +36,8 @@ let currentOpenDate = null;
 let chartData = [];
 let chartCityName = "";
 let chartRequest;
+let biasChart;
+let biasRender = Promise.resolve();
 
 renderHistory();
 
@@ -71,6 +81,7 @@ let chartRender = chart.render();
 
 chartMode.addEventListener("change", () => renderErrorChart());
 chartHorizon.addEventListener("change", renderChartInsight);
+biasMode.addEventListener("change", renderBiasChart);
 
 function renderErrorChart(message = chartStatus.textContent) {
     chartStatus.textContent = message;
@@ -145,6 +156,74 @@ function renderChartInsight() {
         emphasis,
         `.${comparisonText} Кількість спільних дат порівняння — ${best.count}.`
     );
+}
+
+function renderBiasChart() {
+    biasSection.hidden = chartData.length === 0;
+    if (biasSection.hidden) return;
+
+    biasRender = biasRender.then(async () => {
+        if (biasSection.hidden) return;
+
+        const metric = biasMode.value;
+        const series = chartData.map(source => ({
+            name: source.name,
+            data: source.bias[metric].map((y, index) => ({
+                x: String(index + 1),
+                y,
+                count: source.counts[index]
+            }))
+        }));
+        const values = chartData
+            .flatMap(source => [...source.bias.max, ...source.bias.min])
+            .filter(Number.isFinite);
+        const limit = Math.ceil(Math.max(1, ...values.map(Math.abs)));
+        const options = { series, yaxis: { min: -limit, max: limit } };
+
+        biasStatus.textContent = "";
+        if (biasChart) {
+            await biasChart.updateOptions(options, false, false);
+            return;
+        }
+
+        const chart = new window.ApexCharts(biasChartElement, {
+            ...options,
+            chart: {
+                type: "bar",
+                height: 320,
+                toolbar: { show: false }
+            },
+            plotOptions: { bar: { columnWidth: "64%" } },
+            dataLabels: { enabled: false },
+            xaxis: {
+                type: "category",
+                title: { text: "Горизонт прогнозу, днів" }
+            },
+            yaxis: {
+                ...options.yaxis,
+                title: { text: "Середнє відхилення, °C" },
+                labels: { formatter: value => biasFormat.format(value) }
+            },
+            annotations: { yaxis: [{ y: 0, borderColor: "#637688", strokeDashArray: 0 }] },
+            tooltip: {
+                shared: true,
+                intersect: false,
+                hideEmptySeries: false,
+                y: {
+                    formatter(_value, { seriesIndex, dataPointIndex, w }) {
+                        const point = w.config.series[seriesIndex].data[dataPointIndex];
+                        if (!Number.isFinite(point?.y)) return "Немає даних";
+                        return `${biasFormat.format(point.y)} °C · Кількість дат: ${point.count}`;
+                    }
+                }
+            }
+        });
+        await chart.render();
+        biasChart = chart;
+    }).catch(error => {
+        console.error("Помилка побудови графіка відхилення", error);
+        biasStatus.textContent = "Не вдалося побудувати графік відхилення.";
+    });
 }
 
 function getSearchHistory() {
@@ -233,6 +312,7 @@ async function fetchChartData(cityName) {
     chartRequest = request;
     chartData = [];
     renderErrorChart("Завантаження статистики…");
+    renderBiasChart();
 
     try {
         const params = new URLSearchParams({ city: cityName });
@@ -248,6 +328,7 @@ async function fetchChartData(cityName) {
         chartCityName = cityName;
         chartData = data;
         renderErrorChart(data.length ? "" : "Недостатньо даних для цього міста.");
+        renderBiasChart();
 
     } catch (error) {
         if (request.signal.aborted) return;

@@ -199,6 +199,26 @@
                         <p id="chart-insight-text" class="forecast-error-chart__insight-text"></p>
                     </div>
                 </section>
+
+                <section id="forecast-bias" class="forecast-error-chart__bias"
+                         aria-labelledby="forecast-bias-title" hidden>
+                    <h3 id="forecast-bias-title">Завищення й заниження температури</h3>
+                    <p class="forecast-error-chart__description">
+                        Графік показує середню різницю між прогнозом і даними Open-Meteo.
+                        Додатні значення означають завищення температури, від’ємні — заниження.
+                        Відхилення в обидва боки можуть зрівноважити одне одного.
+                    </p>
+                    <div class="forecast-error-chart__controls">
+                        <label for="forecast-bias-mode" class="forecast-error-chart__label">Добова температура</label>
+                        <select id="forecast-bias-mode" class="forecast-error-chart__mode"
+                                aria-controls="forecast-bias-chart">
+                            <option value="max">Максимум</option>
+                            <option value="min">Мінімум</option>
+                        </select>
+                    </div>
+                    <p id="forecast-bias-status" class="forecast-error-chart__bias-status" role="status"></p>
+                    <div id="forecast-bias-chart"></div>
+                </section>
             </div>
         </section>
     </main>
