@@ -1,0 +1,52 @@
+name: Django Tests
+
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: meteohub_ci
+          POSTGRES_USER: meteohub
+          POSTGRES_PASSWORD: meteohub_ci
+        ports:
+          - "5432:5432"
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Run Django tests
+        working-directory: meteohub
+        env:
+          SECRET_KEY: meteohub-ci-test-key
+          DB_NAME: meteohub_ci
+          DB_USER: meteohub
+          DB_PASSWORD: meteohub_ci
+          DB_HOST: 127.0.0.1
+          DB_PORT: "5432"
+        run: python manage.py test --noinput
